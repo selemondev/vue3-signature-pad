@@ -353,11 +353,13 @@ describe("VueSignaturePad", () => {
 		expect(signaturePad.on).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps the interrupted stroke and accepts a different pen after re-enabling", async () => {
+	async function mountPointerPad() {
 		const { default: RealSignaturePad } =
 			await vi.importActual<typeof import("signature_pad")>("signature_pad");
+		let pad!: SignaturePad;
 		vi.mocked(SignaturePad).mockImplementationOnce(function (canvas, options) {
-			return new RealSignaturePad(canvas, options);
+			pad = new RealSignaturePad(canvas, options);
+			return pad;
 		});
 		vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
 			clearRect: vi.fn(),
@@ -382,9 +384,17 @@ describe("VueSignaturePad", () => {
 				}),
 			);
 
+		return { wrapper, pad, penDown };
+	}
+
+	it("keeps the interrupted stroke and accepts a different pen after re-enabling", async () => {
+		const { wrapper, pad, penDown } = await mountPointerPad();
 		penDown(1, 10);
-		const pad = wrapper.emitted<[SignaturePad]>("beginStroke")![0][0];
+		const interruptedData = JSON.stringify(pad.toData());
 		await wrapper.setProps({ disabled: true });
+		expect(wrapper.emitted("endStroke")).toHaveLength(1);
+		expect(JSON.stringify(pad.toData())).toBe(interruptedData);
+
 		await wrapper.setProps({ disabled: false });
 		penDown(2, 50);
 		expect(pad.toData()).toHaveLength(2);
@@ -392,9 +402,25 @@ describe("VueSignaturePad", () => {
 		window.dispatchEvent(
 			new PointerEvent("pointerup", { pointerId: 2, clientX: 50 }),
 		);
+		expect(wrapper.emitted("endStroke")).toHaveLength(2);
 		expect(pad.toData().map((group) => group.points.map((p) => p.x))).toEqual([
 			[10],
 			[50],
 		]);
+	});
+
+	it("accepts a new pen when the private cancel listener is not a function", async () => {
+		const { wrapper, pad, penDown } = await mountPointerPad();
+		const off = vi.spyOn(pad, "off");
+		Object.assign(pad, { _handlePointerCancel: { handleEvent: vi.fn() } });
+		penDown(1, 10);
+		await wrapper.setProps({ disabled: true });
+		expect(off).toHaveBeenCalledOnce();
+		await wrapper.setProps({ disabled: false });
+		penDown(2, 50);
+		window.dispatchEvent(
+			new PointerEvent("pointerup", { pointerId: 2, clientX: 50 }),
+		);
+		expect(pad.toData().map((group) => group.points[0].x)).toEqual([10, 50]);
 	});
 });

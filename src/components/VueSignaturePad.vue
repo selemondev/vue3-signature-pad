@@ -239,14 +239,17 @@ watch(
 		if (!signaturePad.on || !signaturePad.off) return;
 
 		if (disabled) {
-			// signature_pad 5.x removes listeners in off() but keeps the pointer ID.
-			// Cancel on this pad only, without clearing or redrawing its strokes.
+			// signature_pad 5.1.6+ resets the pointer ID on re-enable.
+			// Use this pad's private hook only to emit endStroke immediately.
 			const pad = signaturePad as Signature & {
 				_strokePointerId?: number;
 				_handlePointerCancel?: (event: PointerEvent) => void;
 			};
-			if (pad._strokePointerId !== undefined) {
-				pad._handlePointerCancel?.(
+			if (
+				typeof pad._strokePointerId === "number" &&
+				typeof pad._handlePointerCancel === "function"
+			) {
+				pad._handlePointerCancel(
 					new PointerEvent("pointercancel", {
 						pointerId: pad._strokePointerId,
 					}),
