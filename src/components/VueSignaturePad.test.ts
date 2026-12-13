@@ -1,4 +1,5 @@
 import { mount, type VueWrapper } from "@vue/test-utils";
+import SignaturePad from "signature_pad";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { VueSignaturePad } from "../index";
@@ -350,5 +351,50 @@ describe("VueSignaturePad", () => {
 		await wrapper.setProps({ disabled: false });
 
 		expect(signaturePad.on).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the interrupted stroke and accepts a different pen after re-enabling", async () => {
+		const { default: RealSignaturePad } =
+			await vi.importActual<typeof import("signature_pad")>("signature_pad");
+		vi.mocked(SignaturePad).mockImplementationOnce(function (canvas, options) {
+			return new RealSignaturePad(canvas, options);
+		});
+		vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+			clearRect: vi.fn(),
+			fillRect: vi.fn(),
+			setTransform: setTransformMock,
+			beginPath: vi.fn(),
+			moveTo: vi.fn(),
+			arc: vi.fn(),
+			closePath: vi.fn(),
+			fill: vi.fn(),
+		} as unknown as CanvasRenderingContext2D);
+
+		const wrapper = await mountPad({ clearOnResize: true });
+		const canvas = wrapper.get("canvas").element;
+		const penDown = (pointerId: number, clientX: number) =>
+			canvas.dispatchEvent(
+				new PointerEvent("pointerdown", {
+					pointerType: "pen",
+					pointerId,
+					buttons: 1,
+					clientX,
+				}),
+			);
+
+		penDown(1, 10);
+		const pad = wrapper.emitted<[SignaturePad]>("beginStroke")![0][0];
+		await wrapper.setProps({ disabled: true });
+		await wrapper.setProps({ disabled: false });
+		penDown(2, 50);
+		expect(pad.toData()).toHaveLength(2);
+		expect(wrapper.emitted("endStroke")).toHaveLength(1);
+		window.dispatchEvent(
+			new PointerEvent("pointerup", { pointerId: 2, clientX: 50 }),
+		);
+		expect(pad.toData().map((group) => group.points.map((p) => p.x))).toEqual([
+			[10],
+			[50],
+		]);
 	});
 });
